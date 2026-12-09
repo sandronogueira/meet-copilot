@@ -1,6 +1,6 @@
 # Story: Manter o banco acordado
 
-**Status:** Em publicação (2026-12-09)
+**Status:** Publicado em 2026-12-09. Falta só a prova do tempo: o banco continuar ativo depois de 8 dias sem uso humano.
 **Origem:** em 2026-12-09 o banco estava fora do ar pela segunda vez por inatividade. Pergunta ao Sandro: "Deixo uma chamada automática diária para o banco não pausar de novo?" Resposta: "Sim, deixar".
 **Executor:** Fable 5.2
 
@@ -25,7 +25,7 @@ O banco está no plano gratuito do Supabase, que pausa o projeto depois de cerca
 
 - [x] Rota `/api/keepalive`
 - [x] Agendamento diário em `apps/web/vercel.json`
-- [ ] Publicar o site e conferir a rota e o agendamento no ar
+- [x] Publicar o site e conferir a rota e o agendamento no ar (2026-12-09, commit `3be7b2b`: `/api/keepalive` respondeu `{"ok":true}` e a Vercel lista a tarefa `0 9 * * *` como ativa)
 - [ ] Conferir, depois de 8 dias sem uso humano, que o banco não pausou
 
 ## Limitações conhecidas
