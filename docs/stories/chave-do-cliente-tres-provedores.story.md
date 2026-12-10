@@ -1,6 +1,6 @@
 # Story: Chave de IA do cliente com três provedores (OpenAI, Claude e Gemini)
 
-**Status:** Pronto no código e verificado localmente em 2026-12-09. **Não publicado.** Política de privacidade, guias dos vendedores e roteiro de teste atualizados no mesmo dia. Claude e Gemini testados com chamadas reais; a OpenAI ainda não (a chave disponível foi recusada). O Sandro aprovou o texto novo da política em 2026-12-10. Faltam: a migração 0013 no banco de produção, publicar o motor e depois o site, e o teste real da OpenAI.
+**Status:** **Publicado em 2026-12-10** (banco, motor e site; commit `bac7b2d`). Pronto no código e verificado localmente em 2026-12-09. Política de privacidade, guias dos vendedores e roteiro de teste atualizados no mesmo dia. Claude e Gemini testados com chamadas reais; a OpenAI ainda não (a chave disponível foi recusada). O Sandro aprovou o texto novo da política em 2026-12-10. Faltam: o teste real da OpenAI e uma reunião real com um provedor novo (teste 4 do roteiro, com o Elias).
 
 **Continua:** `chave-do-cliente.story.md` (v1, só Anthropic, publicada em 2026-11-25).
 
@@ -54,8 +54,8 @@ A mesma tela de três passos fica no menu **IA do copiloto**, para trocar de cha
 - [x] Cadastro: etapa "IA" (4 de 5); painel: convite "Conectar a IA"; instalação: passo 6
 - [x] Backoffice: mostra o provedor de cada cliente e a data da última falha
 - [x] Typecheck, testes, build e conferência das telas
-- [ ] Aplicar a migração 0013 no banco de produção
-- [ ] Publicar o site (Vercel) e o motor (EasyPanel)
+- [x] Aplicar a migração 0013 no banco de produção (2026-12-10, pelo editor de SQL do painel; conferido: `workspace_llm_keys_provider_check` aceita `anthropic`, `openai` e `gemini` e é a única regra de provedor)
+- [x] Publicar o site (Vercel) e o motor (EasyPanel) (2026-12-10, commit `bac7b2d`, na ordem banco, motor, site)
 - [x] Teste real do Claude e do Gemini (chamadas de verdade pelos caminhos do motor)
 - [ ] Teste real da OpenAI (falta uma chave válida e com crédito)
 - [x] Política de privacidade citando OpenAI e Google (Gemini), com a trava de publicação fechada de novo
@@ -144,6 +144,22 @@ A ordem importa: **aprovação, banco, motor, site**.
 4. Motor (EasyPanel). Tem de ir **antes** do site. O motor que está no ar não lê o provedor da chave: se o site novo deixasse alguém guardar uma chave da OpenAI ou do Gemini, o motor antigo a mandaria para a Anthropic como se fosse dela. A chamada falharia, a chave seria marcada como inválida e, pior, a chave do cliente teria sido enviada ao provedor errado. O motor novo com o site antigo funciona igual a hoje, porque todas as chaves guardadas são da Anthropic.
 5. Site (Vercel). Só depois do banco (sem a migração, guardar uma chave da OpenAI ou do Gemini dá erro) e do motor.
 6. Com o site novo no ar: mandar os PDFs novos aos vendedores e fazer o teste 4 do roteiro (Elias).
+
+## Publicação (2026-12-10)
+
+Feita com o "Sim, publicar" do Sandro, na ordem banco, motor, site.
+
+| Passo | O que foi feito | Como foi conferido |
+|-------|-----------------|--------------------|
+| GitHub | Commit `bac7b2d` em `main` | `main` igual a `origin/main` |
+| Banco | Migração `0013` pelo editor de SQL do painel | `workspace_llm_keys_provider_check` aceita `anthropic`, `openai` e `gemini`; é a única regra de provedor |
+| Motor | Deploy no EasyPanel a partir do GitHub | `/health` com `uptimeS` de 32 segundos logo depois; `/experts` devolveu os 8 clones |
+| Site | Cópia limpa do `bac7b2d`, `vercel deploy --prod` (deployment `meet-copilot-68yt5zqor`) | `/privacidade` responde 200 com OpenAI, Gemini e a seção "Qual IA recebe o texto da conversa", data "9 de dezembro de 2026"; link da política presente no login e na página inicial; `/app/ia` e `/onboarding` pedem login; download da extensão e `/api/keepalive` respondem; o agendamento diário continua listado |
+| Cadastro | Conta do Sandro aberta no navegador, sem preencher nada | A tela mostra "Etapa 1 de 5" com a etapa "IA" na lista |
+
+Para voltar o site à versão anterior: `vercel promote https://meet-copilot-ouv5gy77w-sandro-nogueiras-projects.vercel.app --scope sandro-nogueiras-projects`. O motor novo funciona com o site antigo; a migração não precisa ser desfeita.
+
+**Continua sem teste real depois da publicação:** a tela "IA do copiloto" (`/app/ia`) aberta em produção (a conta do Sandro ainda está na etapa 1 do cadastro), guardar uma chave de verdade pela tela, a OpenAI respondendo e uma reunião real com um provedor novo. São o teste 4 do roteiro, com o Elias.
 
 ## Limitações conhecidas
 

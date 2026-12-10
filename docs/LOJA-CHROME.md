@@ -285,7 +285,7 @@ Endereço a informar no painel: `https://meet.2020agency.co/privacidade`
 
 A página foi escrita em 2026-11-26 (`apps/web/src/app/privacidade/page.tsx`), com a declaração de Uso Limitado e um resumo em inglês para o revisor. **Ela está no ar desde 2026-11-26**, publicada com o "Sim, publicar" do Sandro. Ele informou o nome do responsável e o e-mail de contato e aprovou o texto no mesmo dia; os três estão em `apps/web/src/lib/privacy.ts` (a aprovação, no campo `approvedOn`). Confira o endereço no navegador antes de enviar a ficha.
 
-**Atualização de 2026-12-09 (três provedores de IA na chave do cliente):** o texto da política passou a citar a OpenAI e o Google (Gemini) como provedores possíveis, só para quem conecta uma chave deles. A versão no ar continua sendo a de 2026-11-26. Como o texto mudou, o campo `approvedOn` foi esvaziado e a trava voltou a fechar: **o Sandro precisa aprovar o texto novo antes de o site ser publicado de novo**. Publicar o site com o campo vazio tira `/privacidade` do ar, e a extensão tem um link para ela.
+**Atualização de 2026-12-09 (três provedores de IA na chave do cliente):** o texto da política passou a citar a OpenAI e o Google (Gemini) como provedores possíveis, só para quem conecta uma chave deles. O Sandro aprovou o texto novo em 2026-12-10 e ele foi publicado no mesmo dia: **a versão no ar é a de 9 de dezembro de 2026**. Regra que continua valendo: se o texto mudar de novo, o campo `approvedOn` é esvaziado e o site só volta a ser publicado depois de nova aprovação, porque publicar com o campo vazio tira `/privacidade` do ar, e a extensão tem um link para ela.
 
 O que a política diz, em resumo, sempre conforme o código de hoje:
 
