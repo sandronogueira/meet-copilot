@@ -161,14 +161,25 @@ export class Session {
         salesProfile: null,
         contextText: '',
       }
-      // Chave de IA do cliente (própria ou da equipe), se houver. Se a IA recusar
-      // essa chave, ela é marcada como inválida e ESTE tick é refeito com a chave da
-      // plataforma: a reunião do vendedor não pode ficar muda por causa de cobrança.
+      // IA do cliente (chave própria ou da equipe), se houver: o tick usa o provedor
+      // que ele escolheu. Se falhar por causa da chave ou do provedor dele, ESTE tick é
+      // refeito com a chave da plataforma: a reunião do vendedor não pode ficar muda.
+      //  - rejected (inválida, sem crédito): a chave é marcada e a tela avisa o dono.
+      //  - unavailable (limite, instabilidade, erro): a chave segue valendo; a falha fica anotada.
       const clientKey = await this.persistence.resolveClientLlmKey(this.claims.workspaceId)
-      let result = await this.pipeline.run(window, ctx, this.recentSuggestions, clientKey?.apiKey)
-      if (clientKey && result.keyRejected) {
-        console.warn(`[session ${this.claims.meetingId}] chave de IA do cliente recusada: ${result.keyRejected}`)
-        await this.persistence.markClientLlmKeyInvalid(clientKey.ownerWorkspaceId, result.keyRejected)
+      let result = await this.pipeline.run(window, ctx, this.recentSuggestions, clientKey ?? undefined)
+      if (clientKey && result.keyFailure) {
+        if (result.keyFailure.kind === 'rejected') {
+          console.warn(
+            `[session ${this.claims.meetingId}] chave de IA do cliente (${clientKey.provider}) recusada: ${result.keyFailure.reason}`,
+          )
+          await this.persistence.markClientLlmKeyInvalid(clientKey.ownerWorkspaceId, result.keyFailure.reason)
+        } else {
+          console.warn(
+            `[session ${this.claims.meetingId}] IA do cliente (${clientKey.provider}) não entregou: ${result.keyFailure.reason} Este tick sai pela chave da plataforma.`,
+          )
+          await this.persistence.noteClientLlmKeyTrouble(clientKey.ownerWorkspaceId, result.keyFailure.reason)
+        }
         result = await this.pipeline.run(window, ctx, this.recentSuggestions)
       }
       console.log(

@@ -256,7 +256,7 @@ O que fica só no computador: o aceite do aviso (versão e data), a aba autoriza
 
 Antes do aceite do aviso, nada disso é enviado: a extensão não faz nenhuma chamada de rede.
 
-O que acontece no servidor: o áudio é transcrito por um serviço contratado e não é gravado em disco nem em banco. Ficam salvos o texto da transcrição e as sugestões. Serviços que recebem dados para o produto funcionar, segundo o código de hoje: Groq (transcrição do áudio), Anthropic (sugestões, relatório e proposta), Groq ou NVIDIA (classificação do que foi dito, conforme a configuração), Supabase (banco de dados), Vercel (site) e o servidor do EasyPanel (motor).
+O que acontece no servidor: o áudio é transcrito por um serviço contratado e não é gravado em disco nem em banco. Ficam salvos o texto da transcrição e as sugestões. Serviços que recebem dados para o produto funcionar, segundo o código de hoje: Groq (transcrição do áudio), Anthropic (sugestões, relatório e proposta), Groq ou NVIDIA (classificação do que foi dito, conforme a configuração), Supabase (banco de dados), Vercel (site) e o servidor do EasyPanel (motor). Desde a story dos três provedores (2026-12-09, ainda não publicada): quando o dono da conta conecta a chave de IA da empresa, as sugestões, o relatório e a proposta saem só pelo provedor que ele escolheu (OpenAI, Anthropic ou Google Gemini); se essa chave falhar, vale a IA da plataforma naquela chamada.
 
 Caixas a marcar no formulário. Os nomes abaixo são os que eu conheço do painel; a documentação oficial não traz a lista, então confira na tela:
 
@@ -285,6 +285,8 @@ Endereço a informar no painel: `https://meet.2020agency.co/privacidade`
 
 A página foi escrita em 2026-11-26 (`apps/web/src/app/privacidade/page.tsx`), com a declaração de Uso Limitado e um resumo em inglês para o revisor. **Ela está no ar desde 2026-11-26**, publicada com o "Sim, publicar" do Sandro. Ele informou o nome do responsável e o e-mail de contato e aprovou o texto no mesmo dia; os três estão em `apps/web/src/lib/privacy.ts` (a aprovação, no campo `approvedOn`). Confira o endereço no navegador antes de enviar a ficha.
 
+**Atualização de 2026-12-09 (três provedores de IA na chave do cliente):** o texto da política passou a citar a OpenAI e o Google (Gemini) como provedores possíveis, só para quem conecta uma chave deles. A versão no ar continua sendo a de 2026-11-26. Como o texto mudou, o campo `approvedOn` foi esvaziado e a trava voltou a fechar: **o Sandro precisa aprovar o texto novo antes de o site ser publicado de novo**. Publicar o site com o campo vazio tira `/privacidade` do ar, e a extensão tem um link para ela.
+
 O que a política diz, em resumo, sempre conforme o código de hoje:
 
 | Assunto | O que está escrito |
@@ -292,7 +294,7 @@ O que a política diz, em resumo, sempre conforme o código de hoje:
 | Áudio | Não é guardado. É transcrito e descartado |
 | O que fica guardado | Texto da conversa, sugestões, checagens, relatório e proposta, endereço da reunião e contexto digitado |
 | Por quanto tempo | Enquanto a conta existir ou até o usuário pedir a exclusão. **Não promete 90 dias** (ver seção 8, item 5) |
-| Com quem compartilha | Groq, Anthropic, NVIDIA, Supabase, Vercel e Google (login e fontes) |
+| Com quem compartilha | Groq, Anthropic, NVIDIA, Supabase, Vercel e Google (login e fontes). OpenAI e Google (Gemini) só quando o cliente conecta uma chave desses provedores |
 | O que não faz | Não vende dados, não usa para publicidade nem para crédito, não treina IA com eles, não usa rastreamento |
 | Leitura por pessoas | Ninguém da equipe lê transcrições, salvo com autorização do usuário, por segurança ou por exigência legal. É um compromisso que o Sandro assume ao aprovar o texto |
 | Direitos | Os da LGPD, exercidos pelo e-mail de contato, com menção à ANPD |

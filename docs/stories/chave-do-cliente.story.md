@@ -80,7 +80,7 @@ Feita com o "Sim, publicar" do Sandro, depois de revisão do código por outra s
 
 ## Limitações conhecidas
 
-- Só Anthropic. OpenAI, Gemini e outros pedem adaptar o copiloto ao vivo.
+- Só Anthropic nesta versão. OpenAI e Gemini entram na story `chave-do-cliente-tres-provedores.story.md` (pronta no código em 2026-12-09, ainda não publicada).
 - A transcrição (Groq Whisper) continua na conta da plataforma.
 - O custo estimado no backoffice ainda soma os tokens das sugestões pagos pelo cliente (a tabela
   `suggestions` não registra quem pagou; `usage_events` de relatório e proposta já registra).

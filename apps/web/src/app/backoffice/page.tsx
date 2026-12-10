@@ -19,7 +19,9 @@ export default async function BackofficePage() {
     admin.rpc('backoffice_overview'),
     // chaves de IA dos clientes: só metadados (o texto cifrado nunca sai do servidor).
     // Se a tabela ainda não existir, a coluna "IA" aparece vazia em vez de quebrar a página.
-    admin.from('workspace_llm_keys').select('workspace_id, key_hint, source_workspace_id, status'),
+    admin
+      .from('workspace_llm_keys')
+      .select('workspace_id, provider, key_hint, source_workspace_id, status, last_error, updated_at'),
   ])
 
   if (statsRes.error) {

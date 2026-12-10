@@ -9,6 +9,7 @@ import {
 import { ok, err, type ModuleOutput } from '@meet-copilot/shared'
 import { extractJson } from '../lib/anthropic'
 import { runLLM } from '../lib/llm-router'
+import { PROVIDER_MODELS, chatComplete, type ChatProvider } from '../lib/chat-providers'
 import type { CopilotContext } from '../lib/persistence'
 import { REGRA_SEM_TRAVESSAO, semTravessaoEmTudo } from '../lib/sem-travessao'
 
@@ -64,22 +65,62 @@ export interface FinalizeOutcome<T> {
 
 export type LlmApiKeys = { anthropic?: string; groq?: string; nvidia?: string }
 
+/** IA do cliente para esta geração: qual provedor e qual chave. */
+export interface ClientLlm {
+  provider: ChatProvider
+  apiKey: string
+}
+
 export class Finalizer {
-  /** apiKeys = chaves da plataforma. Cada geração pode receber outras (a chave do cliente). */
+  /** apiKeys = chaves da plataforma, usadas quando o cliente não tem chave própria. */
   constructor(private apiKeys: LlmApiKeys) {}
+
+  /**
+   * Uma geração pós-reunião. Três caminhos:
+   *  - cliente com OpenAI ou Gemini: chamada direta no provedor dele;
+   *  - cliente com Anthropic: o roteador de sempre, com a chave dele no lugar da nossa;
+   *  - sem chave de cliente: o roteador com a config e as chaves da plataforma.
+   */
+  private async generate(
+    config: CopilotLlmConfig,
+    system: string,
+    transcript: string,
+    cacheSystem: boolean,
+    client: ClientLlm | null | undefined,
+  ): Promise<ModuleOutput<{ text: string; usage: LlmUsageByRole[] }>> {
+    if (client && client.provider !== 'anthropic') {
+      const res = await chatComplete(client.provider, client.apiKey, {
+        role: 'finalizer',
+        system,
+        userText: fence(transcript),
+        maxTokens: 4096,
+      })
+      if (!res.ok) return res
+      const { text, model, tokensIn, tokensOut } = res.data
+      return ok({ text, usage: [{ role: 'executor', model, tokensIn, tokensOut }] })
+    }
+
+    const anthropicConfig: CopilotLlmConfig =
+      client && config.provider !== 'anthropic'
+        ? { ...config, provider: 'anthropic', executorModel: PROVIDER_MODELS.anthropic.finalizer }
+        : config
+    const res = await runLLM({
+      config: anthropicConfig,
+      system,
+      messages: [{ role: 'user', content: fence(transcript) }],
+      apiKeys: client ? { ...this.apiKeys, anthropic: client.apiKey } : this.apiKeys,
+      cacheSystem,
+    })
+    if (!res.ok) return res
+    return ok({ text: res.data.text, usage: res.data.usage })
+  }
 
   async generateReport(
     config: CopilotLlmConfig,
     transcript: string,
-    apiKeys: LlmApiKeys = this.apiKeys,
+    client?: ClientLlm | null,
   ): Promise<FinalizeOutcome<Report>> {
-    const res = await runLLM({
-      config,
-      system: REPORT_SYSTEM,
-      messages: [{ role: 'user', content: fence(transcript) }],
-      apiKeys,
-      cacheSystem: false,
-    })
+    const res = await this.generate(config, REPORT_SYSTEM, transcript, false, client)
     if (!res.ok) return { usage: null, result: res }
     const parsed = reportSchema.safeParse(extractJson(res.data.text))
     if (!parsed.success) {
@@ -95,15 +136,9 @@ export class Finalizer {
     config: CopilotLlmConfig,
     transcript: string,
     ctx: CopilotContext,
-    apiKeys: LlmApiKeys = this.apiKeys,
+    client?: ClientLlm | null,
   ): Promise<FinalizeOutcome<ProposalContent>> {
-    const res = await runLLM({
-      config,
-      system: proposalSystem(ctx),
-      messages: [{ role: 'user', content: fence(transcript) }],
-      apiKeys,
-      cacheSystem: true,
-    })
+    const res = await this.generate(config, proposalSystem(ctx), transcript, true, client)
     if (!res.ok) return { usage: null, result: res }
     const parsed = proposalContentSchema.safeParse(extractJson(res.data.text))
     if (!parsed.success) {

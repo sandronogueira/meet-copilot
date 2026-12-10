@@ -12,6 +12,9 @@ import {
 import { selectExpertAction, createCustomExpertAction } from '../app/experts/actions'
 import { signOutAction } from '../(auth)/actions'
 import type { OnboardingStep, SavedProfile } from './progress'
+import type { LlmKeyState } from '@/lib/llm-keys'
+import { PROVIDER_INFO } from '@/lib/llm-providers'
+import { LlmKeySetup } from '../app/ia/llm-key-setup'
 
 // ── tipos vindos do server ────────────────────────────────────────────────────
 export interface FlowDoc {
@@ -46,6 +49,8 @@ export interface FlowProps {
   initialStep: OnboardingStep
   /** Campos do Perfil já salvos no banco — voltam preenchidos. */
   savedProfile: SavedProfile
+  /** Estado da chave de IA da empresa (etapa "IA"). */
+  llmKey: LlmKeyState
 }
 
 /** Rascunho do passo Perfil: o que veio do banco + o que está sendo digitado. */
@@ -56,6 +61,7 @@ const STEPS: { key: Step; label: string; icon: string }[] = [
   { key: 'perfil', label: 'Perfil', icon: 'person' },
   { key: 'conhecimento', label: 'Conhecimento', icon: 'database' },
   { key: 'clones', label: 'Clones', icon: 'smart_toy' },
+  { key: 'ia', label: 'IA', icon: 'key' },
   { key: 'config', label: 'Configurações', icon: 'settings' },
 ]
 
@@ -159,11 +165,19 @@ export function OnboardingFlow(props: FlowProps) {
               experts={props.experts}
               selectedId={props.selectedExpertId}
               onBack={() => goTo('conhecimento')}
+              onNext={() => goTo('ia')}
+              refresh={() => router.refresh()}
+            />
+          )}
+          {step === 'ia' && (
+            <IaStep
+              state={props.llmKey}
+              onBack={() => goTo('clones')}
               onNext={() => goTo('config')}
               refresh={() => router.refresh()}
             />
           )}
-          {step === 'config' && <ConfigStep onBack={() => goTo('clones')} />}
+          {step === 'config' && <ConfigStep onBack={() => goTo('ia')} />}
         </main>
       </div>
     </div>
@@ -198,7 +212,7 @@ function PerfilStep({
   return (
     <div>
       <StepHeader
-        kicker={`ETAPA 1 DE 4 · PERFIL`}
+        kicker={`ETAPA 1 DE 5 · PERFIL`}
         title="Quem está na reunião e como você vende?"
         subtitle="A IA usa isso para reconhecer você e adaptar as sugestões à sua abordagem."
       />
@@ -314,7 +328,7 @@ function ConhecimentoStep({
   return (
     <div>
       <StepHeader
-        kicker="ETAPA 2 DE 4 · CONHECIMENTO"
+        kicker="ETAPA 2 DE 5 · CONHECIMENTO"
         title="O que o seu copiloto deve saber?"
         subtitle="Adicione sites, documentos ou textos. Na hora da call, você escolhe qual base o agente carrega."
       />
@@ -491,7 +505,7 @@ function ClonesStep({
   return (
     <div>
       <StepHeader
-        kicker="ETAPA 3 DE 4 · CLONES DE PERSONALIDADE"
+        kicker="ETAPA 3 DE 5 · CLONES DE PERSONALIDADE"
         title="Dê uma personalidade ao seu agente"
         subtitle="Escolha um clone de especialista ou uma metodologia institucional para guiar o comportamento do seu Copilot."
       />
@@ -521,7 +535,7 @@ function ClonesStep({
           </div>
         </button>
       </div>
-      <StepNav leftLabel="Voltar" onLeft={onBack} rightLabel="Continuar para Configurações" onRight={onNext} rightDisabled={!selected} />
+      <StepNav leftLabel="Voltar" onLeft={onBack} rightLabel="Continuar" onRight={onNext} rightDisabled={!selected} />
     </div>
   )
 }
@@ -598,13 +612,84 @@ function ClonesCreate({ onCancel, onCreated }: { onCancel: () => void; onCreated
   )
 }
 
+// ── Passo IA (conectar a conta de IA da empresa) ──────────────────────────────
+function IaStep({
+  state,
+  onBack,
+  onNext,
+  refresh,
+}: {
+  state: LlmKeyState
+  onBack: () => void
+  onNext: () => void
+  refresh: () => void
+}) {
+  // a chave acabou de ser guardada, mas os dados da página ainda não voltaram do servidor
+  const [justSaved, setJustSaved] = useState(false)
+  const connected = state.mode === 'own' && state.working
+  const nothingToDo = connected || justSaved || state.mode === 'team'
+
+  return (
+    <div>
+      <StepHeader
+        kicker="ETAPA 4 DE 5 · IA"
+        title="Conecte a IA da sua empresa"
+        subtitle="O copiloto já funciona com a nossa IA, mas o ideal é ligar a conta de IA da sua empresa: o consumo passa a sair da conta dela. Leva uns 5 minutos. Se não tiver a chave agora, pule e faça depois no menu IA do copiloto."
+      />
+      <Card>
+        {state.mode === 'team' ? (
+          <p className="text-body-md text-on-surface leading-relaxed">
+            Sua conta já usa a IA da equipe {state.teamName} ({PROVIDER_INFO[state.provider].name}). Você não
+            precisa fazer nada aqui.
+          </p>
+        ) : connected ? (
+          <div className="flex items-center gap-3 text-on-surface">
+            <span className="material-symbols-outlined text-primary-fixed" style={{ fontVariationSettings: "'FILL' 1" }}>
+              check_circle
+            </span>
+            <span className="text-body-md">
+              {PROVIDER_INFO[state.provider].name} conectada · chave terminada em ••••{state.hint}
+            </span>
+          </div>
+        ) : justSaved ? (
+          <div className="flex items-center gap-3 text-on-surface">
+            <span className="material-symbols-outlined text-primary-fixed" style={{ fontVariationSettings: "'FILL' 1" }}>
+              check_circle
+            </span>
+            <span className="text-body-md">Chave conectada. O copiloto já usa a IA da sua empresa.</span>
+          </div>
+        ) : state.mode === 'unavailable' ? (
+          <p className="text-body-md text-on-surface-variant leading-relaxed">
+            Esta etapa está indisponível agora. Você pode conectar depois, no menu IA do copiloto.
+          </p>
+        ) : (
+          <LlmKeySetup
+            initialProvider={state.mode === 'own' ? state.provider : undefined}
+            onSaved={() => {
+              setJustSaved(true)
+              refresh()
+            }}
+          />
+        )}
+      </Card>
+      <StepNav
+        leftLabel="Voltar"
+        onLeft={onBack}
+        rightLabel={nothingToDo ? 'Continuar' : 'Pular por enquanto'}
+        rightQuiet={!nothingToDo}
+        onRight={onNext}
+      />
+    </div>
+  )
+}
+
 // ── Passo Configurações (finalizar) ───────────────────────────────────────────
 function ConfigStep({ onBack }: { onBack: () => void }) {
   const [pending, start] = useTransition()
   const [error, setError] = useState<string | null>(null)
   return (
     <div>
-      <StepHeader kicker="ETAPA 4 DE 4 · CONFIGURAÇÕES" title="Tudo pronto para a sua primeira reunião" subtitle="Seu copiloto já sabe quem você é, o que sua empresa vende e com que personalidade agir." />
+      <StepHeader kicker="ETAPA 5 DE 5 · CONFIGURAÇÕES" title="Tudo pronto para a sua primeira reunião" subtitle="Seu copiloto já sabe quem você é, o que sua empresa vende e com que personalidade agir." />
       <Card>
         <div className="flex flex-col gap-4">
           {[
@@ -800,12 +885,15 @@ function StepNav({
   rightLabel,
   onRight,
   rightDisabled,
+  rightQuiet,
 }: {
   leftLabel?: string
   onLeft?: () => void
   rightLabel: string
   onRight: () => void
   rightDisabled?: boolean
+  /** Botão da direita discreto: usado quando seguir em frente é a saída, não a ação principal da etapa. */
+  rightQuiet?: boolean
 }) {
   return (
     <div className="mt-8 flex items-center justify-between border-t border-outline-variant/30 pt-8">
@@ -824,7 +912,11 @@ function StepNav({
         type="button"
         onClick={onRight}
         disabled={rightDisabled}
-        className="px-8 py-3 font-label-caps text-label-caps uppercase bg-primary-fixed text-on-primary-fixed rounded-md hover:shadow-[0_0_20px_rgba(0,251,251,0.4)] transition-all disabled:opacity-50 flex items-center gap-2"
+        className={
+          rightQuiet
+            ? 'px-6 py-3 font-label-caps text-label-caps uppercase bg-transparent text-on-surface-variant border border-outline-variant rounded-md hover:border-primary-fixed hover:text-primary-fixed transition-colors disabled:opacity-50 flex items-center gap-2'
+            : 'px-8 py-3 font-label-caps text-label-caps uppercase bg-primary-fixed text-on-primary-fixed rounded-md hover:shadow-[0_0_20px_rgba(0,251,251,0.4)] transition-all disabled:opacity-50 flex items-center gap-2'
+        }
       >
         {rightLabel}
         <span className="material-symbols-outlined text-[18px]">arrow_forward</span>

@@ -246,7 +246,7 @@ export async function setTeamLlmKeyAction(input: z.infer<typeof teamKeySchema>):
     if (sourceWorkspaceId === workspaceId) return { error: 'Uma conta não pode ser a equipe dela mesma.' }
     const { data: source } = await admin
       .from('workspace_llm_keys')
-      .select('key_hint')
+      .select('key_hint, provider')
       .eq('workspace_id', sourceWorkspaceId)
       .maybeSingle()
     if (!source?.key_hint) return { error: 'A conta escolhida não tem chave de IA própria.' }
@@ -254,7 +254,8 @@ export async function setTeamLlmKeyAction(input: z.infer<typeof teamKeySchema>):
     const { error } = await admin.from('workspace_llm_keys').upsert(
       {
         workspace_id: workspaceId,
-        provider: 'anthropic',
+        // só informativo: o provedor que vale é o da linha do dono da chave
+        provider: (source.provider as string | null) ?? 'anthropic',
         key_ciphertext: null,
         key_hint: null,
         source_workspace_id: sourceWorkspaceId,

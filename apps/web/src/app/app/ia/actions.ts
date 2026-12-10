@@ -5,8 +5,9 @@ import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { supabaseServer } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
-import { encryptLlmKey, isAnthropicKeyFormat, llmKeyHint } from '@/lib/llm-key-crypto'
-import { testAnthropicKey } from '@/lib/llm-keys'
+import { encryptLlmKey, llmKeyHint } from '@/lib/llm-key-crypto'
+import { testProviderKey } from '@/lib/llm-keys'
+import { LLM_KEY_PROVIDERS, keyFormatProblem } from '@/lib/llm-providers'
 
 export interface ActionResult {
   error?: string
@@ -53,17 +54,18 @@ async function audit(admin: Admin, entry: Record<string, unknown>): Promise<void
 }
 
 const saveSchema = z.object({
+  provider: z.enum(LLM_KEY_PROVIDERS, 'Escolha o provedor da chave'),
   apiKey: z.string().trim().min(20, 'Cole a chave completa').max(400, 'Isso não parece uma chave'),
 })
 
-/** Testa a chave na Anthropic e, se funcionar, guarda cifrada. */
+/** Testa a chave no provedor escolhido (OpenAI, Anthropic ou Gemini) e, se funcionar, guarda cifrada. */
 export async function saveLlmKeyAction(input: z.infer<typeof saveSchema>): Promise<ActionResult> {
   const parsed = saveSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message }
-  const apiKey = parsed.data.apiKey
-  if (!isAnthropicKeyFormat(apiKey)) {
-    return { error: 'Essa chave não tem o formato da Anthropic. Ela começa com "sk-ant-".' }
-  }
+  const { provider, apiKey } = parsed.data
+  // pega colagem no provedor errado antes de gastar uma chamada de teste
+  const formatProblem = keyFormatProblem(provider, apiKey)
+  if (formatProblem) return { error: formatProblem }
 
   const { user, workspaceId } = await ctx()
   const admin = supabaseAdmin()
@@ -85,14 +87,14 @@ export async function saveLlmKeyAction(input: z.infer<typeof saveSchema>): Promi
   }
 
   // Só guarda chave que funciona: o dono descobre o problema agora, não no meio de uma reunião.
-  const test = await testAnthropicKey(apiKey)
+  const test = await testProviderKey(provider, apiKey)
   if (!test.ok) return { error: test.error }
 
   const hint = llmKeyHint(apiKey)
   const { error } = await admin.from('workspace_llm_keys').upsert(
     {
       workspace_id: workspaceId,
-      provider: 'anthropic',
+      provider,
       key_ciphertext: encryptLlmKey(apiKey, workspaceId, secret),
       key_hint: hint,
       source_workspace_id: null,
@@ -115,7 +117,7 @@ export async function saveLlmKeyAction(input: z.infer<typeof saveSchema>): Promi
     action: 'llm_key.save',
     target_type: 'workspace',
     target_id: workspaceId,
-    meta: { provider: 'anthropic', hint },
+    meta: { provider, hint },
   })
 
   revalidatePath('/app/ia')
@@ -149,7 +151,7 @@ export async function removeLlmKeyAction(): Promise<ActionResult> {
     action: 'llm_key.remove',
     target_type: 'workspace',
     target_id: workspaceId,
-    meta: { provider: 'anthropic' },
+    meta: {},
   })
 
   revalidatePath('/app/ia')

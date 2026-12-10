@@ -16,6 +16,7 @@ import type { EngineConfig } from '../config'
 import type { BufferedSegment } from '../session/TranscriptBuffer'
 import { estimateCents } from './llm-router'
 import { decryptLlmKey } from './llm-key-crypto'
+import { isChatProvider, type ChatProvider } from './chat-providers'
 
 /** Contexto do copiloto para uma reunião (o QUE o agente sabe + COMO pensa). */
 export interface CopilotContext {
@@ -38,6 +39,8 @@ export interface ExpertSummary {
 
 /** Chave de IA do CLIENTE já aberta, e de qual workspace ela é (o próprio ou o da equipe). */
 export interface ClientLlmKey {
+  /** Provedor que o cliente escolheu: é ele que atende sugestões, relatório e proposta. */
+  provider: ChatProvider
   apiKey: string
   ownerWorkspaceId: string
 }
@@ -56,6 +59,8 @@ export class Persistence {
   private readonly keySecret: string
   /** Cache curto por workspace: evita uma consulta ao banco a cada tick ao vivo. */
   private clientKeyCache = new Map<string, { value: ClientLlmKey | null; expires: number }>()
+  /** Última anotação de falha por workspace: no máximo uma gravação por minuto. */
+  private lastTroubleNote = new Map<string, number>()
 
   constructor(cfg: EngineConfig) {
     this.keySecret = cfg.ENGINE_WS_SECRET
@@ -398,7 +403,7 @@ export class Persistence {
     workspaceId: string,
     meetingId: string | null,
     phase: LlmPhase,
-    provider: LlmProvider,
+    provider: LlmProvider | ChatProvider,
     usage: LlmUsageByRole[],
     keySource: 'workspace' | 'platform' = 'platform',
   ): Promise<void> {
@@ -498,16 +503,23 @@ export class Persistence {
       console.warn(`[persistence] a chave de IA do workspace ${ownerId} não abriu (segredo trocado?)`)
       return null
     }
-    return { apiKey, ownerWorkspaceId: ownerId }
+    // linha antiga ou valor inesperado: a v1 só aceitava Anthropic
+    const provider = isChatProvider(row.provider) ? row.provider : 'anthropic'
+    return { provider, apiKey, ownerWorkspaceId: ownerId }
   }
 
   private async readLlmKeyRow(
     workspaceId: string,
-  ): Promise<{ key_ciphertext: string | null; source_workspace_id: string | null; status: string } | null> {
+  ): Promise<{
+    provider: string
+    key_ciphertext: string | null
+    source_workspace_id: string | null
+    status: string
+  } | null> {
     if (!this.db) return null
     const { data, error } = await this.db
       .from('workspace_llm_keys')
-      .select('key_ciphertext, source_workspace_id, status')
+      .select('provider, key_ciphertext, source_workspace_id, status')
       .eq('workspace_id', workspaceId)
       .maybeSingle()
     if (error) {
@@ -526,6 +538,24 @@ export class Persistence {
       .update({ status: 'invalid', last_error: reason })
       .eq('workspace_id', ownerWorkspaceId)
     if (error) console.error('[persistence] markClientLlmKeyInvalid falhou:', error.message)
+  }
+
+  /**
+   * A IA do cliente não entregou desta vez, mas a chave continua valendo: anota o
+   * motivo na linha da chave (a tela e o backoffice mostram). Sem isso, um provedor
+   * que falha sempre passaria despercebido, com a plataforma pagando por ele.
+   */
+  async noteClientLlmKeyTrouble(ownerWorkspaceId: string, reason: string): Promise<void> {
+    if (!this.db) return
+    const last = this.lastTroubleNote.get(ownerWorkspaceId) ?? 0
+    if (Date.now() - last < 60_000) return
+    this.lastTroubleNote.set(ownerWorkspaceId, Date.now())
+    const { error } = await this.db
+      .from('workspace_llm_keys')
+      .update({ last_error: reason })
+      .eq('workspace_id', ownerWorkspaceId)
+      .eq('status', 'active')
+    if (error) console.error('[persistence] noteClientLlmKeyTrouble falhou:', error.message)
   }
 
   closeChannel(meetingId: string): void {

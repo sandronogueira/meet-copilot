@@ -28,6 +28,10 @@ const steps: Step[] = [
     title: 'Permitir o microfone',
     body: 'Na primeira vez, o Chrome vai pedir permissão de microfone. Permita para o copiloto ouvir sua fala.',
   },
+  {
+    title: 'Conectar a IA da sua empresa',
+    body: 'No menu "IA do copiloto", escolha OpenAI, Claude ou Gemini e cole a chave. O passo a passo está na própria tela.',
+  },
 ]
 
 export default function InstallExtensionPage() {

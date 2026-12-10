@@ -1,4 +1,5 @@
 import { supabaseServer } from '@/lib/supabase/server'
+import { loadLlmKeyState } from '@/lib/llm-keys'
 import { MeetingStartPanel } from './meeting-start-panel'
 
 interface MeetingOverview {
@@ -55,6 +56,8 @@ export default async function DashboardPage() {
     : { data: null }
 
   const firstName = (profile?.full_name ?? 'você').split(' ')[0]
+  // quem ainda usa a nossa IA (ou está com a chave quebrada) vê o convite para conectar a dele
+  const llmKey = await loadLlmKeyState(workspaceId)
   const rows = (meetings ?? []) as MeetingOverview[]
 
   return (
@@ -67,6 +70,29 @@ export default async function DashboardPage() {
         <p className="muted" style={{ marginBottom: '2rem' }}>
           Copiloto ativo: <strong style={{ color: 'var(--accent)' }}>{expert.name}</strong> · {expert.tagline}
         </p>
+      ) : null}
+
+      {llmKey.mode === 'none' || (llmKey.mode === 'own' && !llmKey.working) ? (
+        <div
+          className="panel"
+          style={{
+            marginBottom: '1.2rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <p className="muted" style={{ margin: 0, lineHeight: 1.5, flex: '1 1 320px' }}>
+            {llmKey.mode === 'none'
+              ? 'O copiloto está usando a nossa IA. Conecte a conta de IA da sua empresa (OpenAI, Claude ou Gemini) para o consumo sair da conta dela.'
+              : 'A chave de IA da sua empresa parou de funcionar. Enquanto isso, o copiloto está usando a nossa IA.'}
+          </p>
+          <a className="btn btn-primary btn-inline" href="/app/ia" style={{ textDecoration: 'none' }}>
+            {llmKey.mode === 'none' ? 'Conectar a IA' : 'Resolver agora'}
+          </a>
+        </div>
       ) : null}
 
       <div className="panel" style={{ marginBottom: '2rem' }}>

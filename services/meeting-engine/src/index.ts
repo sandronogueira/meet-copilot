@@ -7,16 +7,17 @@ import { SessionManager, type SessionClaims } from './session/SessionManager'
 import { GroqWhisperProvider } from './stt/GroqWhisperProvider'
 import type { STTProvider } from './stt/STTProvider'
 import { CopilotPipeline } from './pipeline/CopilotPipeline'
-import { Finalizer, type FinalizeOutcome, type LlmApiKeys } from './pipeline/Finalizer'
+import { Finalizer, type ClientLlm, type FinalizeOutcome, type LlmApiKeys } from './pipeline/Finalizer'
 import { defaultLlmConfig } from './lib/llm-defaults'
-import { keyRejectionReason } from './lib/client-llm-key'
+import { classifyKeyFailure } from './lib/client-llm-key'
+import type { ChatProvider } from './lib/chat-providers'
 
 const config = loadConfig()
 const persistence = new Persistence(config)
 
 const pipeline = config.ANTHROPIC_API_KEY ? new CopilotPipeline(config.ANTHROPIC_API_KEY) : null
 if (!pipeline) console.warn('[config] ANTHROPIC_API_KEY ausente: copiloto (sugestões) desativado')
-/** Chaves de IA da PLATAFORMA. A chave do cliente, quando existe, substitui só a da Anthropic. */
+/** Chaves de IA da PLATAFORMA, usadas quando o cliente não tem chave própria. */
 const platformLlmKeys: LlmApiKeys = {
   anthropic: config.ANTHROPIC_API_KEY,
   groq: config.GROQ_API_KEY,
@@ -132,25 +133,36 @@ async function handleIngest(req: IncomingMessage, res: ServerResponse): Promise<
 }
 
 /**
- * Roda uma geração pós-reunião com a chave de IA do CLIENTE, quando houver.
- * Se a IA recusar essa chave (inválida ou sem crédito), ela é marcada como
- * inválida e a geração é refeita com a chave da plataforma: o usuário recebe o
- * entregável e o dono da chave é avisado na tela "IA do copiloto".
+ * Roda uma geração pós-reunião com a IA do CLIENTE (provedor e chave dele), quando houver.
+ * Se falhar por causa da chave ou do provedor dele, a geração é refeita com a chave da
+ * plataforma: o usuário recebe o entregável de qualquer jeito.
+ *  - rejected (inválida, sem crédito): a chave é marcada e a tela "IA do copiloto" avisa o dono.
+ *  - unavailable (limite, instabilidade, erro, resposta fora do formato): a chave segue valendo
+ *    e a falha fica anotada para o dono e o backoffice verem.
  */
 async function withClientLlmKey<T>(
   workspaceId: string,
-  run: (keys: LlmApiKeys) => Promise<FinalizeOutcome<T>>,
-): Promise<{ outcome: FinalizeOutcome<T>; keySource: 'workspace' | 'platform' }> {
+  run: (client: ClientLlm | null) => Promise<FinalizeOutcome<T>>,
+): Promise<{ outcome: FinalizeOutcome<T>; keySource: 'workspace' | 'platform'; provider: ChatProvider | null }> {
   const client = await persistence.resolveClientLlmKey(workspaceId)
-  if (!client) return { outcome: await run(platformLlmKeys), keySource: 'platform' }
+  if (!client) return { outcome: await run(null), keySource: 'platform', provider: null }
 
-  const first = await run({ ...platformLlmKeys, anthropic: client.apiKey })
-  const rejected = first.result.ok ? null : keyRejectionReason(first.result.error)
-  if (!rejected) return { outcome: first, keySource: 'workspace' }
+  const first = await run(client)
+  const failure = first.result.ok ? null : classifyKeyFailure(first.result.error, client.provider)
+  if (!failure) return { outcome: first, keySource: 'workspace', provider: client.provider }
 
-  console.warn(`[finalize] chave de IA do cliente recusada (workspace ${workspaceId}): ${rejected}`)
-  await persistence.markClientLlmKeyInvalid(client.ownerWorkspaceId, rejected)
-  return { outcome: await run(platformLlmKeys), keySource: 'platform' }
+  if (failure.kind === 'rejected') {
+    console.warn(
+      `[finalize] chave de IA do cliente (${client.provider}) recusada (workspace ${workspaceId}): ${failure.reason}`,
+    )
+    await persistence.markClientLlmKeyInvalid(client.ownerWorkspaceId, failure.reason)
+  } else {
+    console.warn(
+      `[finalize] IA do cliente (${client.provider}) não entregou (workspace ${workspaceId}): ${failure.reason} Esta geração sai pela chave da plataforma.`,
+    )
+    await persistence.noteClientLlmKeyTrouble(client.ownerWorkspaceId, failure.reason)
+  }
+  return { outcome: await run(null), keySource: 'platform', provider: null }
 }
 
 /**
@@ -193,12 +205,10 @@ async function handleFinalize(
 
   // cópia local: mantém o tipo não nulo dentro das funções passadas adiante
   const fin = finalizer
-  // a chave do cliente só entra em jogo quando o provedor da fase é a Anthropic
-  const paidBy = (source: 'workspace' | 'platform') => (cfg.provider === 'anthropic' ? source : 'platform')
 
   if (kind === 'report') {
-    const { outcome: report, keySource } = await withClientLlmKey(claims.workspaceId, (keys) =>
-      fin.generateReport(cfg, transcript, keys),
+    const { outcome: report, keySource, provider } = await withClientLlmKey(claims.workspaceId, (client) =>
+      fin.generateReport(cfg, transcript, client),
     )
     // Custo já gasto: registra o usage mesmo que o parsing do output falhe adiante.
     if (report.usage) {
@@ -206,9 +216,9 @@ async function handleFinalize(
         claims.workspaceId,
         claims.meetingId,
         'post_call',
-        cfg.provider,
+        provider ?? cfg.provider,
         report.usage,
-        paidBy(keySource),
+        keySource,
       )
     }
     if (!report.result.ok) {
@@ -223,17 +233,19 @@ async function handleFinalize(
 
   // proposal
   const ctx = await persistence.loadContext(claims.workspaceId, claims.meetingId)
-  const { outcome: proposal, keySource: proposalKeySource } = await withClientLlmKey(claims.workspaceId, (keys) =>
-    fin.generateProposal(cfg, transcript, ctx, keys),
-  )
+  const {
+    outcome: proposal,
+    keySource: proposalKeySource,
+    provider: proposalProvider,
+  } = await withClientLlmKey(claims.workspaceId, (client) => fin.generateProposal(cfg, transcript, ctx, client))
   if (proposal.usage) {
     void persistence.recordLlmUsage(
       claims.workspaceId,
       claims.meetingId,
       'post_call',
-      cfg.provider,
+      proposalProvider ?? cfg.provider,
       proposal.usage,
-      paidBy(proposalKeySource),
+      proposalKeySource,
     )
   }
   if (!proposal.result.ok) {

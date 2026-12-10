@@ -25,7 +25,12 @@ interface Processor {
 }
 
 // Serviços de outras empresas que recebem dados, conforme o código de hoje:
-// stt/GroqWhisperProvider.ts, lib/llm-router.ts (motor), lib/supabase e o login com Google.
+// stt/GroqWhisperProvider.ts, lib/llm-router.ts e lib/chat-providers.ts (motor),
+// lib/supabase e o login com Google.
+//
+// OpenAI e Google (Gemini) só recebem dados de quem conectou uma chave desses
+// provedores (pipeline/CopilotPipeline.ts e pipeline/Finalizer.ts). Sem chave do
+// cliente, ou quando a chave dele falha, vale a IA da plataforma (llm-router.ts).
 const PROCESSORS: Processor[] = [
   {
     name: 'Groq',
@@ -35,7 +40,20 @@ const PROCESSORS: Processor[] = [
   },
   {
     name: 'Anthropic',
-    receives: 'Trechos do texto da conversa e do seu contexto.',
+    receives:
+      'Trechos do texto da conversa e do seu contexto, quando a IA em uso é a Claude, da Anthropic. É a IA padrão do copiloto.',
+    purpose: 'Gerar sugestões, checagens, relatório e proposta.',
+  },
+  {
+    name: 'OpenAI',
+    receives:
+      'Trechos do texto da conversa e do seu contexto, só quando o seu espaço de trabalho conectou uma chave da OpenAI.',
+    purpose: 'Gerar sugestões, checagens, relatório e proposta.',
+  },
+  {
+    name: 'Google (Gemini)',
+    receives:
+      'Trechos do texto da conversa e do seu contexto, só quando o seu espaço de trabalho conectou uma chave do Gemini.',
     purpose: 'Gerar sugestões, checagens, relatório e proposta.',
   },
   {
@@ -54,7 +72,7 @@ const PROCESSORS: Processor[] = [
     purpose: 'Hospedagem do site.',
   },
   {
-    name: 'Google',
+    name: 'Google (login e fontes)',
     receives: 'Nome, e-mail e foto de perfil, se você entrar com o Google. Seu endereço IP, ao carregar as fontes de letra do site.',
     purpose: 'Login e fontes de letra.',
   },
@@ -135,8 +153,10 @@ export default function PrivacidadePage() {
         <h3>O que você cadastra</h3>
         <p>
           O perfil do seu negócio, as bases de conhecimento (arquivos, endereços de sites e
-          textos) e os clones que você criar. Se você preferir usar a sua própria conta de IA,
-          guardamos também a sua chave da Anthropic, em formato cifrado.
+          textos) e os clones que você criar. Se você preferir usar a conta de IA da sua empresa,
+          guardamos também a chave que você conectar (da OpenAI, da Anthropic ou do Google
+          Gemini), em formato cifrado. Antes de guardar, testamos a chave com uma chamada ao
+          provedor dela.
         </p>
 
         <h3>Dados das reuniões, enviados pela extensão</h3>
@@ -244,8 +264,33 @@ export default function PrivacidadePage() {
         </div>
         <p style={{ marginTop: '1rem' }}>
           O áudio e o texto passam por um servidor de aplicação nosso, em hospedagem contratada,
-          que os encaminha a esses serviços. Se você cadastrar a sua própria chave da Anthropic, as
-          chamadas de IA do seu espaço de trabalho usam a sua conta na Anthropic.
+          que os encaminha a esses serviços. A transcrição do áudio é sempre feita pela Groq.
+        </p>
+
+        <h3>Qual IA recebe o texto da conversa</h3>
+        <ul>
+          <li>
+            <strong>Sem chave própria:</strong> o copiloto usa a nossa IA, que é da Anthropic, da
+            Groq ou da NVIDIA.
+          </li>
+          <li>
+            <strong>Com a chave da sua empresa:</strong> quem administra o espaço de trabalho pode
+            conectar uma chave da OpenAI, da Anthropic (Claude) ou do Google (Gemini). Só uma fica
+            ativa por vez. As sugestões, as checagens, o relatório e a proposta passam a ser
+            gerados só nesse provedor, pela conta da sua empresa. Os outros dois não recebem nada.
+            Contas ligadas a uma equipe usam a chave da equipe.
+          </li>
+          <li>
+            <strong>Se essa chave falhar:</strong> quando o provedor escolhido recusa a chamada ou
+            fica fora do ar, o copiloto usa a nossa IA naquele momento, para a reunião não ficar
+            sem sugestões. A falha fica registrada na tela "IA do copiloto".
+          </li>
+        </ul>
+        <p>
+          Quando a chave é da sua empresa, o uso dos dados por esse provedor segue o contrato da
+          conta dela com ele. Na versão gratuita do Gemini, o Google pode usar o conteúdo para
+          melhorar os produtos dele. Por isso a tela de conexão pede que a cobrança esteja ativa
+          no Google.
         </p>
         <p>
           Esses serviços podem guardar e processar dados fora do Brasil. Também podemos
@@ -370,9 +415,11 @@ export default function PrivacidadePage() {
           our server and to a speech-to-text provider (Groq). We do not store the audio. We store,
           in the user's account, the transcript text, the content generated from it (suggestions,
           fact checks, report and proposal), the meeting URL and the context typed by the user.
-          Excerpts of the transcript are sent to AI providers (Anthropic, Groq or NVIDIA) to
-          generate the suggestions. Data is stored with Supabase and the web app is hosted on
-          Vercel.
+          Excerpts of the transcript are sent to an AI provider to generate the suggestions, the
+          report and the proposal: Anthropic, Groq or NVIDIA by default, or the single provider
+          (OpenAI, Anthropic or Google Gemini) whose API key the workspace administrator
+          connected. If that provider fails, the default providers are used for that request.
+          Data is stored with Supabase and the web app is hosted on Vercel.
         </p>
         <p>
           <strong>What we do not do.</strong> We do not sell user data, we do not use it for

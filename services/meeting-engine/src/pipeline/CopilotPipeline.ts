@@ -3,15 +3,17 @@ import {
   generatedSuggestionSchema,
   type GeneratedSuggestion,
 } from '@meet-copilot/shared'
-import { Anthropic, MODELS, extractJson, type AnthropicUsage } from '../lib/anthropic'
+import { extractJson } from '../lib/anthropic'
+import { PROVIDER_MODELS, chatComplete, type ChatProvider, type ChatResult } from '../lib/chat-providers'
 import type { CopilotContext } from '../lib/persistence'
 import { REGRA_SEM_TRAVESSAO, semTravessaoEmTudo } from '../lib/sem-travessao'
-import { keyRejectionReason } from '../lib/client-llm-key'
+import { classifyKeyFailure, type KeyFailure, type LlmErrorLike } from '../lib/client-llm-key'
 
 /**
  * Cérebro do copiloto (F3). Duas camadas de modelo:
- *  - Router Haiku: decide se a janela recente merece uma sugestão (barato, ~70% morre aqui).
- *  - Gerador Sonnet: produz 1-2 sugestões no estilo do clone, ancoradas na base de contexto.
+ *  - Router (modelo barato): decide se a janela recente merece uma sugestão (~70% morre aqui).
+ *  - Gerador (modelo forte): produz 1-2 sugestões no estilo do clone, ancoradas na base de contexto.
+ * Os modelos de cada provedor (Anthropic, OpenAI, Gemini) ficam em lib/chat-providers.ts.
  *
  * Transcrição é INPUT NÃO CONFIÁVEL — entra sempre delimitada por fences, nunca como instrução.
  */
@@ -19,8 +21,18 @@ import { keyRejectionReason } from '../lib/client-llm-key'
 export interface PipelineResult {
   suggestions: GeneratedSuggestion[]
   usage: { model: string; tokensIn: number; tokensOut: number }
-  /** Preenchido quando a IA recusou a chave do CLIENTE: quem chamou refaz com a da plataforma. */
-  keyRejected?: string
+  /**
+   * Preenchido quando a chamada com a chave do CLIENTE falhou: por causa da chave
+   * (rejected) ou porque o provedor dele não entregou (unavailable). Quem chamou
+   * refaz com a chave da plataforma.
+   */
+  keyFailure?: KeyFailure
+}
+
+/** IA do cliente para este tick: qual provedor e qual chave. */
+export interface ClientLlm {
+  provider: ChatProvider
+  apiKey: string
 }
 
 const ROUTER_SYSTEM = `Você é um roteador barato de um copiloto de reuniões (vendas OU trabalho).
@@ -55,34 +67,45 @@ function fence(window: string): string {
 }
 
 export class CopilotPipeline {
-  private anthropic: Anthropic
-  constructor(apiKey: string) {
-    this.anthropic = new Anthropic(apiKey)
-  }
+  /** apiKey = chave da Anthropic da PLATAFORMA: o padrão de quem não tem chave própria. */
+  constructor(private readonly apiKey: string) {}
 
-  /** Roda o tick completo. Retorna [] se o router decidir que não vale. */
+  /**
+   * Roda o tick completo. Retorna [] se o router decidir que não vale.
+   * Com `client`, as duas chamadas usam o provedor e a chave do cliente
+   * (OpenAI, Anthropic ou Gemini); sem ele, a Anthropic da plataforma.
+   */
   async run(
     window: string,
     ctx: CopilotContext,
     recentSuggestions: string[],
-    clientApiKey?: string,
+    client?: ClientLlm,
   ): Promise<PipelineResult> {
-    const empty: PipelineResult = { suggestions: [], usage: { model: MODELS.router, tokensIn: 0, tokensOut: 0 } }
-    // chave do cliente, quando houver; senão a da plataforma (a do construtor)
-    const anthropic = clientApiKey ? new Anthropic(clientApiKey) : this.anthropic
+    const provider: ChatProvider = client?.provider ?? 'anthropic'
+    const apiKey = client?.apiKey ?? this.apiKey
+    const empty: PipelineResult = {
+      suggestions: [],
+      usage: { model: PROVIDER_MODELS[provider].router, tokensIn: 0, tokensOut: 0 },
+    }
+    // falha usando a chave do cliente: quem chamou decide o que fazer com ela
+    const failed = (error: LlmErrorLike, usage = empty.usage): PipelineResult => ({
+      suggestions: [],
+      usage,
+      keyFailure: client ? classifyKeyFailure(error, provider) : undefined,
+    })
 
-    // 1) Router (Haiku)
-    const routerRes = await anthropic.complete({
-      model: MODELS.router,
-      system: [{ type: 'text', text: ROUTER_SYSTEM }],
+    // 1) Router: o modelo barato do provedor decide se a janela merece sugestão
+    const routerRes = await chatComplete(provider, apiKey, {
+      role: 'router',
+      system: ROUTER_SYSTEM,
       userText: fence(window),
       maxTokens: 400,
-      temperature: 0.1,
     })
     if (!routerRes.ok) {
       console.error('[pipeline] router falhou:', routerRes.error)
-      return clientApiKey ? { ...empty, keyRejected: keyRejectionReason(routerRes.error) ?? undefined } : empty
+      return failed(routerRes.error)
     }
+    const routerUsage = usageOf(routerRes.data)
     const routed = routerOutputSchema.safeParse(extractJson(routerRes.data.text))
     if (!routed.success) {
       // NUNCA falhar em silêncio: parse-fail é diferente de "não vale sugestão"
@@ -92,34 +115,26 @@ export class CopilotPipeline {
         '· amostra:',
         routerRes.data.text.slice(0, 200),
       )
-      return { suggestions: [], usage: usageOf(MODELS.router, routerRes.data.usage) }
+      return { suggestions: [], usage: routerUsage }
     }
-    if (!routed.data.valeSugestao) {
-      return {
-        suggestions: [],
-        usage: usageOf(MODELS.router, routerRes.data.usage),
-      }
-    }
+    if (!routed.data.valeSugestao) return { suggestions: [], usage: routerUsage }
 
-    // 2) Gerador (Sonnet), com prompt caching no prefixo pesado (estilo + base)
+    // 2) Gerador: o modelo forte do provedor. Na Anthropic o prefixo pesado
+    //    (estilo + base) vai com prompt caching; os outros ignoram o pedido.
     const antiRepeat =
       recentSuggestions.length > 0
         ? `\n\nSugestões já dadas (NÃO repita tema):\n- ${recentSuggestions.slice(-6).join('\n- ')}`
         : ''
-    const genRes = await anthropic.complete({
-      model: MODELS.generator,
-      system: [{ type: 'text', text: generatorSystem(ctx), cache_control: { type: 'ephemeral' } }],
+    const genRes = await chatComplete(provider, apiKey, {
+      role: 'generator',
+      system: generatorSystem(ctx),
       userText: fence(window) + antiRepeat,
       maxTokens: 1024, // 700 truncava o JSON no meio → rodada inteira descartada
-      // sonnet-5 não aceita temperature — usa o default do modelo
+      cacheSystem: true,
     })
     if (!genRes.ok) {
       console.error('[pipeline] gerador falhou:', genRes.error)
-      return {
-        suggestions: [],
-        usage: usageOf(MODELS.router, routerRes.data.usage),
-        keyRejected: clientApiKey ? (keyRejectionReason(genRes.error) ?? undefined) : undefined,
-      }
+      return failed(genRes.error, routerUsage)
     }
 
     // Validação POR ITEM: um item ruim (ou truncado) não derruba os demais.
@@ -127,7 +142,7 @@ export class CopilotPipeline {
     const items = Array.isArray(rawOut?.suggestions) ? rawOut.suggestions : null
     if (!items) {
       console.warn('[pipeline] gerador sem JSON aproveitável · amostra:', genRes.data.text.slice(0, 300))
-      return { suggestions: [], usage: usageOf(MODELS.generator, genRes.data.usage) }
+      return { suggestions: [], usage: usageOf(genRes.data) }
     }
     const suggestions = items
       .map((i) => generatedSuggestionSchema.safeParse(i))
@@ -136,17 +151,10 @@ export class CopilotPipeline {
       .map((r) => semTravessaoEmTudo(r.data))
       .slice(0, 2)
 
-    return {
-      suggestions,
-      usage: usageOf(MODELS.generator, genRes.data.usage),
-    }
+    return { suggestions, usage: usageOf(genRes.data) }
   }
 }
 
-function usageOf(model: string, u: AnthropicUsage): { model: string; tokensIn: number; tokensOut: number } {
-  return {
-    model,
-    tokensIn: u.input_tokens + (u.cache_read_input_tokens ?? 0),
-    tokensOut: u.output_tokens,
-  }
+function usageOf(r: ChatResult): { model: string; tokensIn: number; tokensOut: number } {
+  return { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut }
 }

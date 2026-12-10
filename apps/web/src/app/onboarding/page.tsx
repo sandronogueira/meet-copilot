@@ -1,10 +1,11 @@
 import { redirect } from 'next/navigation'
 import { supabaseServer } from '@/lib/supabase/server'
+import { loadLlmKeyState } from '@/lib/llm-keys'
 import { OnboardingFlow, type FlowBase, type FlowExpert } from './onboarding-flow'
 import { ONBOARDING_SITE_TITLE, buildSavedProfile, resolveInitialStep } from './progress'
 
 export const dynamic = 'force-dynamic'
-// As actions desta página leem o site da empresa (até ~10s de rede de terceiros).
+// As actions desta página leem o site da empresa e testam a chave de IA (rede de terceiros).
 export const maxDuration = 30
 
 export default async function OnboardingPage() {
@@ -58,6 +59,9 @@ export default async function OnboardingPage() {
       .maybeSingle(),
   ])
 
+  // etapa "IA": quem já tem chave (própria ou da equipe) não vê o pedido de novo
+  const llmKey = await loadLlmKeyState(workspaceId)
+
   const basesWithDocs: FlowBase[] = (bases ?? []).map((b) => ({
     id: b.id,
     name: b.name,
@@ -85,6 +89,7 @@ export default async function OnboardingPage() {
       selectedExpertId={settings.default_expert_id ?? null}
       initialStep={resolveInitialStep(workspace?.onboarding_state)}
       savedProfile={savedProfile}
+      llmKey={llmKey}
     />
   )
 }

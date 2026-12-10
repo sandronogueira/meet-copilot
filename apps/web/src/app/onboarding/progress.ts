@@ -4,7 +4,7 @@
  * pelas actions. É aqui que mora a regra de "retomar de onde parou".
  */
 
-export const ONBOARDING_STEPS = ['perfil', 'conhecimento', 'clones', 'config'] as const
+export const ONBOARDING_STEPS = ['perfil', 'conhecimento', 'clones', 'ia', 'config'] as const
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]
 
 /** Título fixo do documento criado a partir do campo "Site da empresa" do Perfil. */

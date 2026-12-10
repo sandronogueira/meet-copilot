@@ -21,10 +21,16 @@ export interface PrivacyPolicyInfo {
 }
 
 export const PRIVACY_POLICY: PrivacyPolicyInfo = {
-  updatedAt: '2026-11-26',
+  updatedAt: '2026-12-09',
   controllerName: 'Agência 2020', // informado pelo Sandro em 2026-11-26
   contactEmail: 'sandro@agencia2020.com.br', // informado pelo Sandro em 2026-11-26
-  approvedOn: '2026-11-26', // o Sandro aprovou o texto em 2026-11-26 ("Aprovo")
+  // O texto mudou em 2026-12-09: OpenAI e Google (Gemini) entraram como provedores de IA
+  // possíveis, na chave do cliente. A aprovação anterior ("Aprovo", 2026-11-26) valia para
+  // o texto antigo. O Sandro aprovou o texto novo em 2026-12-10 ("Aprovo"). Se o texto
+  // mudar de novo, esvazie este campo até a nova aprovação. ATENÇÃO: não publicar o site
+  // com este campo vazio, porque a página /privacidade sai do ar e a extensão tem um link
+  // para ela.
+  approvedOn: '2026-12-10',
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

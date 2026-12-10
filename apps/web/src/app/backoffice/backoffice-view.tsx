@@ -8,6 +8,7 @@ import {
   resetTesterPasswordAction,
   setTeamLlmKeyAction,
 } from './actions'
+import { PROVIDER_INFO, isLlmKeyProvider } from '@/lib/llm-providers'
 
 export interface PlatformStats {
   users: number
@@ -44,6 +45,12 @@ export interface UserOverviewRow {
 /** Chave de IA de um workspace, sem a chave: própria (key_hint) ou vínculo com uma equipe. */
 export interface LlmKeyRow {
   workspace_id: string
+  /** openai | anthropic | gemini */
+  provider: string
+  /** Motivo da invalidação ou da última falha passageira. */
+  last_error: string | null
+  /** Última mudança na linha: é a hora da falha anotada. */
+  updated_at: string | null
   key_hint: string | null
   source_workspace_id: string | null
   status: string
@@ -70,6 +77,17 @@ const costFmt = new Intl.NumberFormat('en-US', {
 function formatDate(iso: string | null): string {
   if (!iso) return '-'
   return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+/** Nome do provedor de IA para a coluna "IA" (linhas antigas não têm: eram só Anthropic). */
+function providerName(provider: string | undefined): string {
+  return isLlmKeyProvider(provider) ? PROVIDER_INFO[provider].name : 'Claude'
+}
+
+/** Dia e mês no horário de Brasília (fuso fixo: servidor e navegador mostram o mesmo). */
+function shortDay(iso: string | null): string {
+  if (!iso) return 'data desconhecida'
+  return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })
 }
 
 function isBanned(bannedUntil: string | null): boolean {
@@ -334,10 +352,14 @@ export function BackofficeView({ stats, users, llmKeys }: Props) {
                         return (
                           <span
                             className={`text-xs ${key.status === 'active' ? 'text-primary-fixed' : 'text-error'}`}
-                            title="Chave própria do cliente"
+                            title={key.last_error ?? 'Chave própria do cliente'}
                           >
-                            Própria ••••{key.key_hint}
-                            {key.status === 'active' ? '' : ' (com problema)'}
+                            {providerName(key.provider)} ••••{key.key_hint}
+                            {key.status !== 'active'
+                              ? ' (com problema)'
+                              : key.last_error
+                                ? ` (falha em ${shortDay(key.updated_at)})`
+                                : ''}
                           </span>
                         )
                       }
@@ -354,7 +376,7 @@ export function BackofficeView({ stats, users, llmKeys }: Props) {
                             .filter((o) => o.workspace_id !== u.workspace_id)
                             .map((o) => (
                               <option key={o.workspace_id} value={o.workspace_id}>
-                                Equipe: {o.workspace_name}
+                                Equipe: {o.workspace_name} ({providerName(keyByWorkspace.get(o.workspace_id)?.provider)})
                               </option>
                             ))}
                         </select>
